@@ -27,7 +27,11 @@ _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # card Lovelace distribuite con l'integrazione (si caricano da sole)
-CARD_FILES = ["climate-manager-card.js", "climate-manager-schedule-card.js"]
+CARD_FILES = [
+    "climate-manager-card.js",
+    "climate-manager-schedule-card.js",
+    "climate-manager-full-card.js",
+]
 
 PLATFORMS = [
     Platform.CLIMATE,

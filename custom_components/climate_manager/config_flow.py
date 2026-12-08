@@ -15,6 +15,9 @@ from .const import (
     BLOCK_OFF,
     CONF_BLOCK_CALENDARS,
     CONF_BLOCK_MODE,
+    CONF_BLOCK_OVERRIDE_ENTITY,
+    CONF_BLOCK_OVERRIDE_RELAY,
+    CONF_VACATION_ENTITY,
     CONF_AC,
     CONF_ANTIFREEZE,
     CONF_BOILER,
@@ -123,6 +126,9 @@ _OPTIONAL_KEYS = (
     CONF_AC,
     CONF_BOILER_SETPOINT,
     CONF_OVERRIDE_ENTITY,
+    CONF_BLOCK_OVERRIDE_ENTITY,
+    CONF_BLOCK_OVERRIDE_RELAY,
+    CONF_VACATION_ENTITY,
 )
 
 
@@ -211,6 +217,28 @@ def _common_fields(defaults: dict[str, Any]) -> dict:
                 options=[BLOCK_OFF, BLOCK_ECO],
                 mode=selector.SelectSelectorMode.DROPDOWN,
                 translation_key="block_mode",
+            )
+        ),
+        vol.Optional(
+            CONF_BLOCK_OVERRIDE_ENTITY,
+            description={"suggested_value": defaults.get(CONF_BLOCK_OVERRIDE_ENTITY)},
+        ): selector.EntitySelector(
+            selector.EntitySelectorConfig(
+                domain=["switch", "input_boolean", "binary_sensor"]
+            )
+        ),
+        vol.Optional(
+            CONF_BLOCK_OVERRIDE_RELAY,
+            description={"suggested_value": defaults.get(CONF_BLOCK_OVERRIDE_RELAY)},
+        ): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=HEATER_DOMAINS)
+        ),
+        vol.Optional(
+            CONF_VACATION_ENTITY,
+            description={"suggested_value": defaults.get(CONF_VACATION_ENTITY)},
+        ): selector.EntitySelector(
+            selector.EntitySelectorConfig(
+                domain=["calendar", "switch", "input_boolean", "binary_sensor"]
             )
         ),
         vol.Optional(

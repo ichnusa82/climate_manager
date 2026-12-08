@@ -42,6 +42,9 @@ from .const import (
     BLOCK_OFF,
     CONF_BLOCK_CALENDARS,
     CONF_BLOCK_MODE,
+    CONF_BLOCK_OVERRIDE_ENTITY,
+    CONF_BLOCK_OVERRIDE_RELAY,
+    CONF_VACATION_ENTITY,
     CONF_AC,
     HEAT_SOURCE_AC,
     HEAT_SOURCE_AC_SUMMER,
@@ -208,6 +211,15 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
         # calendari di blocco: se uno è attivo il programma Auto è bloccato
         self._block_cals = list(cfg.get(CONF_BLOCK_CALENDARS) or [])
         self._block_mode = cfg.get(CONF_BLOCK_MODE, BLOCK_OFF)
+        # ingresso che, se attivato, sospende il blocco da calendario finché non
+        # viene attivato di nuovo (interruttore a bascula)
+        self._block_override_entity: str | None = cfg.get(CONF_BLOCK_OVERRIDE_ENTITY) or None
+        self._block_override_relay: str | None = cfg.get(CONF_BLOCK_OVERRIDE_RELAY) or None
+        self._block_override_active = False
+        # vacanze: entità (calendario/switch/...) che quando attiva forza Off e,
+        # al suo disattivarsi, riporta il termostato in Auto
+        self._vacation_entity: str | None = cfg.get(CONF_VACATION_ENTITY) or None
+        self._vacation_active = False
         # finestre/porte: se una resta aperta oltre il ritardo, il riscaldamento si sospende
         self._windows = list(cfg.get(CONF_WINDOWS) or [])
         self._window_delay = float(cfg.get(CONF_WINDOW_DELAY, DEFAULT_WINDOW_DELAY)) * 60.0
@@ -261,6 +273,8 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
                 self._manual_target = float(t)
             if (c := last.attributes.get("cool_temperature")) is not None:
                 self._cool_target = float(c)
+            if (b := last.attributes.get("block_override_active")) is not None:
+                self._block_override_active = bool(b)
 
         self._zone.hvac_mode = self._attr_hvac_mode
         self._align_source()
@@ -302,6 +316,23 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
                     self.hass, [self._override], self._override_changed
                 )
             )
+        if self._block_override_entity:
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, [self._block_override_entity], self._block_override_changed
+                )
+            )
+        if self._vacation_entity:
+            self._vacation_active = self._is_on(self._vacation_entity)
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, [self._vacation_entity], self._vacation_changed
+                )
+            )
+            if self._vacation_active and HVACMode.OFF in self.hvac_modes:
+                self._attr_hvac_mode = HVACMode.OFF
+                self._zone.hvac_mode = HVACMode.OFF
+                self._align_source()
         # riapplica lo stato giusto ogni minuto (utile dopo un blackout)
         self.async_on_remove(
             async_track_time_interval(self.hass, self._periodic, timedelta(minutes=1))
@@ -413,6 +444,10 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
             )
         if self._block_cals:
             attrs["blocked"] = self._blocked()
+        if self._block_override_entity:
+            attrs["block_override_active"] = self._block_override_active
+        if self._vacation_entity:
+            attrs["vacation_active"] = self._vacation_active
         if self._slots and self._contact_mode:
             attrs["schedule_state"] = "in_slot" if self._schedule_on() else "outside_slot"
         elif self._slots:
@@ -504,6 +539,47 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
     def _override_changed(self, event: Event) -> None:
         self.hass.async_create_task(self._async_control())
 
+    @callback
+    def _block_override_changed(self, event: Event) -> None:
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        was_on = old_state is not None and old_state.state == STATE_ON
+        if new_state is None or new_state.state != STATE_ON or was_on:
+            return
+        # fronte di salita sul pulsante
+        if not self._block_override_active:
+            # il pulsante attiverebbe il bypass: permesso solo fuori fascia
+            # oraria (blocco da calendario attivo) e con le vacanze non attive
+            if self._vacation_active or not any(
+                self._is_on(c) for c in self._block_cals
+            ):
+                return
+            self._block_override_active = True
+            # blocco sospeso: se il termostato era in automatico lo porta in caldo
+            if self._attr_hvac_mode == HVACMode.AUTO and HVACMode.HEAT in self.hvac_modes:
+                self.hass.async_create_task(self.async_set_hvac_mode(HVACMode.HEAT))
+                return
+        else:
+            # il pulsante disattiva il bypass: sempre permesso, anche con le
+            # vacanze attive, e riporta il termostato in automatico
+            self._block_override_active = False
+            if HVACMode.AUTO in self.hvac_modes:
+                self.hass.async_create_task(self.async_set_hvac_mode(HVACMode.AUTO))
+                return
+        self.hass.async_create_task(self._async_control())
+        self.async_write_ha_state()
+
+    @callback
+    def _vacation_changed(self, event: Event) -> None:
+        new_state = event.data.get("new_state")
+        active = new_state is not None and new_state.state == STATE_ON
+        if active == self._vacation_active:
+            return
+        self._vacation_active = active
+        target = HVACMode.OFF if active else HVACMode.AUTO
+        if target in self.hvac_modes:
+            self.hass.async_create_task(self.async_set_hvac_mode(target))
+
     async def _periodic(self, now) -> None:
         await self._async_control()
         self.async_write_ha_state()
@@ -549,6 +625,8 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
 
     def _blocked(self) -> bool:
         """True se almeno un calendario di blocco ha un evento in corso."""
+        if self._block_override_active:
+            return False
         return any(self._is_on(c) for c in self._block_cals)
 
     def _align_source(self) -> None:
@@ -645,6 +723,20 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
                 "homeassistant",
                 SERVICE_TURN_ON if want else SERVICE_TURN_OFF,
                 {ATTR_ENTITY_ID: entity_id},
+                blocking=False,
+            )
+
+    async def _async_block_override_relay(self) -> None:
+        """Comanda il relè che segnala il blocco da calendario sospeso."""
+        if not self._block_override_relay:
+            return
+        # con le vacanze attive il relè resta sempre spento
+        want = self._block_override_active and not self._vacation_active
+        if want != self._is_on(self._block_override_relay):
+            await self.hass.services.async_call(
+                "homeassistant",
+                SERVICE_TURN_ON if want else SERVICE_TURN_OFF,
+                {ATTR_ENTITY_ID: self._block_override_relay},
                 blocking=False,
             )
 
@@ -855,3 +947,4 @@ class ClimateManagerThermostat(ClimateEntity, RestoreEntity):
         await self._async_pump()
         await self._async_ac(use_ac)
         await self._async_boiler_setpoint()
+        await self._async_block_override_relay()

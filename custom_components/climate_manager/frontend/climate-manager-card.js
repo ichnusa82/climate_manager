@@ -16,7 +16,7 @@
  *     - switch.pompa
  *     - binary_sensor.finestra_salone
  */
-const CARD_VERSION = "1.1.3";
+const CARD_VERSION = "1.2.1";
 const I18N = {
     it: {
         heating: "Riscalda",
@@ -33,6 +33,7 @@ const I18N = {
         min: "Min",
         max: "Max",
         unavailable: "Non disponibile",
+        locked: { title: "Card bloccata", hint: "tieni premuto il lucchetto per sbloccare" },
         modes: {
             off: "Spento",
             heat: "Caldo",
@@ -49,6 +50,7 @@ const I18N = {
             name: "Nome (opzionale)",
             show_modes: "Mostra modalità",
             show_presets: "Mostra preset",
+            lock_enabled: "Pulsante lucchetto (blocca regolazione e impostazioni)",
             entities: "Entità di stato (caldaia, pompa, finestra...)",
         },
     },
@@ -67,6 +69,7 @@ const I18N = {
         min: "Min",
         max: "Max",
         unavailable: "Unavailable",
+        locked: { title: "Card locked", hint: "hold the padlock to unlock" },
         modes: { off: "Off", heat: "Heat", cool: "Cool", heat_cool: "Heat/Cool", auto: "Auto", dry: "Dry", fan_only: "Fan" },
         presets: { none: "None", eco: "Eco", away: "Away", comfort: "Comfort", home: "Home", sleep: "Sleep", boost: "Boost", activity: "Activity" },
         states: { on: "On", off: "Off", open: "Open", closed: "Closed", unavailable: "N/A", unknown: "?" },
@@ -75,6 +78,7 @@ const I18N = {
             name: "Name (optional)",
             show_modes: "Show modes",
             show_presets: "Show presets",
+            lock_enabled: "Padlock button (locks controls and settings)",
             entities: "Status entities (boiler, pump, window...)",
         },
     },
@@ -155,6 +159,7 @@ class ClimateManagerCard extends HTMLElement {
         this._debounce = null;
         this._dragging = null;
         this._lastStateObj = null;
+        this._locked = false;
     }
     static getConfigElement() {
         return document.createElement("climate-manager-card-editor");
@@ -163,12 +168,29 @@ class ClimateManagerCard extends HTMLElement {
         const ent = Object.keys((hass === null || hass === void 0 ? void 0 : hass.states) || {}).find((e) => e.startsWith("climate."));
         return { entity: ent || "climate.esempio", show_modes: true, show_presets: true };
     }
+    _lockKey() {
+        return `climate-manager-card-lock:${this._config.entity}`;
+    }
+    _setLocked(v) {
+        this._locked = v;
+        try {
+            localStorage.setItem(this._lockKey(), v ? "1" : "0");
+        }
+        catch (e) { }
+        this._render();
+    }
     setConfig(config) {
         if (!config || !config.entity || !String(config.entity).startsWith("climate.")) {
             throw new Error("Specifica un'entità climate (es. entity: climate.salone)");
         }
-        this._config = Object.assign({ show_modes: true, show_presets: true }, config);
+        this._config = Object.assign({ show_modes: true, show_presets: true, lock_enabled: false }, config);
         this._lastStateObj = null;
+        try {
+            this._locked = !!this._config.lock_enabled && localStorage.getItem(this._lockKey()) === "1";
+        }
+        catch (e) {
+            this._locked = false;
+        }
         if (this._hass)
             this._render();
     }
@@ -321,8 +343,8 @@ class ClimateManagerCard extends HTMLElement {
             const [x1, y1] = polar(ac, R - 24);
             curMarker = `<line class="cur-marker" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/>`;
         }
-        const [sx, sy] = polar(ARC_START, R + 14);
-        const [ex, ey] = polar(end, R + 14);
+        const [sx, sy] = polar(ARC_START, R + 26);
+        const [ex, ey] = polar(end, R + 26);
         const centerValue = off
             ? `<div class="big off-label"><ha-icon icon="${unavailable ? "mdi:lan-disconnect" : "mdi:power"}"></ha-icon></div>`
             : isContact
@@ -455,20 +477,39 @@ class ClimateManagerCard extends HTMLElement {
                 .join("")}</div>`;
         }
         const title = cfg.name || a.friendly_name || cfg.entity;
+        const lockEnabled = !!cfg.lock_enabled;
+        const locked = lockEnabled && this._locked;
+        const lockBadge = locked ? `<span class="lock-badge"><ha-icon icon="mdi:lock"></ha-icon></span>` : "";
+        const lockBtn = lockEnabled
+            ? `<button class="more lock-btn ${locked ? "locked" : ""}" data-lock aria-label="lock"><ha-icon icon="${locked ? "mdi:lock" : "mdi:lock-open-variant-outline"}"></ha-icon></button>`
+            : "";
+        const lockscreen = locked
+            ? `<div class="lockscreen">
+            <ha-icon icon="mdi:lock"></ha-icon>
+            <div class="txt">${esc(t.locked.title)}</div>
+            <div class="hint">${esc(t.locked.hint)}</div>
+          </div>`
+            : "";
         this.shadowRoot.innerHTML = `
       ${this._styles()}
       <ha-card class="${off ? "is-off" : ""}" style="--c1:${c1};--c2:${c2};--c1s:${rgba(c1, 0.18)}">
         <div class="bg"></div>
         <div class="header">
-          <div class="title">${esc(title)}</div>
-          <button class="more" data-more="${esc(cfg.entity)}" aria-label="info"><ha-icon icon="mdi:dots-vertical"></ha-icon></button>
+          <div class="title">${esc(title)}${lockBadge}</div>
+          <div class="hdr-btns">
+            ${lockBtn}
+            <button class="more" data-more="${esc(cfg.entity)}" aria-label="info"><ha-icon icon="mdi:dots-vertical"></ha-icon></button>
+          </div>
         </div>
+        <div class="body ${locked ? "is-locked" : ""}">
         ${dial}
         ${steppers}
         ${modes}
         ${selects}
         ${presets}
         ${status}
+        ${lockscreen}
+        </div>
       </ha-card>`;
         this._bind(min, max, step, isRange);
     }
@@ -516,6 +557,32 @@ class ClimateManagerCard extends HTMLElement {
         }));
         root.querySelectorAll("button[data-preset]").forEach((b) => b.addEventListener("click", () => this._call("set_preset_mode", { preset_mode: b.dataset.preset })));
         root.querySelectorAll("[data-more], .stat[data-entity]").forEach((el) => el.addEventListener("click", () => this._moreInfo(el.dataset.more || el.dataset.entity)));
+        const lockBtn = root.querySelector("[data-lock]");
+        if (lockBtn) {
+            lockBtn.addEventListener("click", () => {
+                if (!this._locked)
+                    this._setLocked(true);
+            });
+            if (this._locked) {
+                let holdTimer = null;
+                const start = (ev) => {
+                    ev.preventDefault();
+                    lockBtn.classList.add("holding");
+                    holdTimer = setTimeout(() => {
+                        lockBtn.classList.remove("holding");
+                        this._setLocked(false);
+                    }, 650);
+                };
+                const cancel = () => {
+                    clearTimeout(holdTimer);
+                    lockBtn.classList.remove("holding");
+                };
+                lockBtn.addEventListener("pointerdown", start);
+                lockBtn.addEventListener("pointerup", cancel);
+                lockBtn.addEventListener("pointerleave", cancel);
+                lockBtn.addEventListener("pointercancel", cancel);
+            }
+        }
         // Trascinamento sul quadrante
         const svg = root.querySelector("svg.dial");
         if (!svg || so.state === "off" || a.contact_request !== undefined)
@@ -639,10 +706,30 @@ class ClimateManagerCard extends HTMLElement {
       ha-card.is-off .bg { opacity: .04; }
       .warning { padding: 16px; color: var(--error-color, #db4437); }
       .header { position:relative; display:flex; align-items:center; justify-content:space-between; min-height:32px; }
-      .title { font-size: 1.15rem; font-weight: 600; color: var(--text); letter-spacing:.01em; }
+      .title { font-size: 1.15rem; font-weight: 600; color: var(--text); letter-spacing:.01em; display:flex; align-items:center; gap:7px; }
+      .lock-badge { display:flex; align-items:center; justify-content:center; width:17px; height:17px; border-radius:50%; background: var(--c1s); color: var(--c1); flex:none; }
+      .lock-badge ha-icon { --mdc-icon-size: 11px; }
+      .hdr-btns { position:relative; display:flex; align-items:center; gap:2px; flex:none; }
       button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-      .more { width:36px; height:36px; border-radius:50%; color: var(--muted); display:flex; align-items:center; justify-content:center; }
+      .more { position:relative; width:36px; height:36px; border-radius:50%; color: var(--muted); display:flex; align-items:center; justify-content:center; overflow:hidden; }
       .more:hover { background: var(--surface); }
+      .lock-btn.locked { color: var(--c1); background: var(--c1s); }
+      .lock-btn.holding::after {
+        content:""; position:absolute; inset:5px; border-radius:50%; background: var(--c1);
+        transform-origin:center; opacity:.9; animation: holdfill .65s linear forwards;
+      }
+      @keyframes holdfill { from { clip-path: circle(0% at 50% 50%); } to { clip-path: circle(75% at 50% 50%); } }
+
+      .body { position:relative; }
+      .body.is-locked > *:not(.lockscreen) { filter: blur(1.5px) brightness(.55); pointer-events:none; }
+      .lockscreen {
+        position:absolute; inset:-4px -16px; border-radius:14px; z-index:5;
+        display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;
+        background: rgba(0,0,0,.42); text-align:center; padding: 0 20px;
+      }
+      .lockscreen ha-icon { --mdc-icon-size: 30px; color:#fff; opacity:.9; }
+      .lockscreen .txt { color:#fff; font-size:.88rem; font-weight:600; }
+      .lockscreen .hint { color:#e6e6e6; font-size:.74rem; }
 
       .dial-wrap { position:relative; width: 100%; max-width: 280px; margin: 0 auto; }
       .dial-box { position:relative; width:100%; height:0; padding-bottom:100%; }
@@ -726,7 +813,7 @@ class ClimateManagerCard extends HTMLElement {
 /* -------- Editor visuale -------- */
 class ClimateManagerCardEditor extends HTMLElement {
     setConfig(config) {
-        this._config = Object.assign({ show_modes: true, show_presets: true }, config);
+        this._config = Object.assign({ show_modes: true, show_presets: true, lock_enabled: false }, config);
         this._render();
     }
     set hass(hass) {
@@ -766,6 +853,7 @@ class ClimateManagerCardEditor extends HTMLElement {
                 schema: [
                     { name: "show_modes", selector: { boolean: {} } },
                     { name: "show_presets", selector: { boolean: {} } },
+                    { name: "lock_enabled", selector: { boolean: {} } },
                 ],
             },
             { name: "entities", selector: { entity: { multiple: true } } },
@@ -992,12 +1080,8 @@ window.customCards.push({
     description: "Selettore (select / input_select) nello stile di Climate Manager",
     preview: true,
 });
-window.customCards.push({
-    type: "climate-manager-card",
-    name: "Climate Manager Card",
-    description: "Termostato con quadrante, modalità, preset e stato di caldaia/pompa/finestra",
-    preview: true,
-    documentationURL: "https://github.com/ichnusa82/climate_manager",
-});
+// La card termostato "climate-manager-card" non è più proposta da sola nel
+// picker: resta definita (serve internamente a "climate-manager-full-card")
+// ma si aggiunge alla dashboard solo tramite quest'ultima.
 console.info(`%c CLIMATE-MANAGER-CARD %c v${CARD_VERSION} `, "color:#fff;background:#ff7a2f;font-weight:700", "color:#ff7a2f;background:#222");
 }

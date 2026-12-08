@@ -19,6 +19,9 @@
           "cool_eco_temp": "Temperatura ridotta estate, fuori dalle fasce (°C)",
           "block_calendars": "Calendari di blocco (se uno è attivo, il programma è bloccato)",
           "block_mode": "Durante il blocco, in modalità Auto",
+          "block_override_entity": "Ingresso che sospende il blocco da calendario (opzionale)",
+          "block_override_relay": "Relè da attivare mentre il blocco da calendario è sospeso (opzionale)",
+          "vacation_entity": "Entità Vacanze: quando attiva forza Off, quando finisce torna in Auto (opzionale)",
           "pump": "Uscita comando accensione pompa (opzionale)",
           "cooling_enabled": "Abilita modalità freddo (climatizzatore)",
           "hot_tolerance": "Tolleranza caldo (°C)",
@@ -35,7 +38,10 @@
         "data_description": {
           "windows": "Sensori di apertura di finestre o porte. Se uno è aperto oltre il ritardo, il riscaldamento si sospende.",
           "antifreeze_temp": "Sotto questa temperatura il termostato scalda sempre, anche da spento. 0 = antigelo disattivato.",
-          "window_delay": "Minuti di finestra aperta prima di sospendere il riscaldamento. 0 = subito."
+          "window_delay": "Minuti di finestra aperta prima di sospendere il riscaldamento. 0 = subito.",
+          "block_override_entity": "Quando questa entità si attiva, il blocco da calendario viene sospeso temporaneamente; viene ripristinato la prossima volta che la stessa entità si attiva.",
+          "block_override_relay": "Si accende mentre il blocco è sospeso dall'ingresso qui sopra, si spegne quando il blocco viene ripristinato.",
+          "vacation_entity": "Un calendario, switch, input_boolean o binary_sensor. Finché è accesa il termostato resta spento; appena si spegne, il termostato torna in Auto."
         }
       }
     },
@@ -79,6 +85,9 @@
           "cool_eco_temp": "Temperatura ridotta estate, fuori dalle fasce (°C)",
           "block_calendars": "Calendari di blocco (se uno è attivo, il programma è bloccato)",
           "block_mode": "Durante il blocco, in modalità Auto",
+          "block_override_entity": "Ingresso che sospende il blocco da calendario (opzionale)",
+          "block_override_relay": "Relè da attivare mentre il blocco da calendario è sospeso (opzionale)",
+          "vacation_entity": "Entità Vacanze: quando attiva forza Off, quando finisce torna in Auto (opzionale)",
           "pump": "Uscita comando accensione pompa (opzionale)",
           "cooling_enabled": "Abilita modalità freddo (climatizzatore)",
           "hot_tolerance": "Tolleranza caldo (°C)",
@@ -96,7 +105,10 @@
         "data_description": {
           "windows": "Sensori di apertura di finestre o porte. Se uno è aperto oltre il ritardo, il riscaldamento si sospende.",
           "antifreeze_temp": "Sotto questa temperatura il termostato scalda sempre, anche da spento. 0 = antigelo disattivato.",
-          "window_delay": "Minuti di finestra aperta prima di sospendere il riscaldamento. 0 = subito."
+          "window_delay": "Minuti di finestra aperta prima di sospendere il riscaldamento. 0 = subito.",
+          "block_override_entity": "Quando questa entità si attiva, il blocco da calendario viene sospeso temporaneamente; viene ripristinato la prossima volta che la stessa entità si attiva.",
+          "block_override_relay": "Si accende mentre il blocco è sospeso dall'ingresso qui sopra, si spegne quando il blocco viene ripristinato.",
+          "vacation_entity": "Un calendario, switch, input_boolean o binary_sensor. Finché è accesa il termostato resta spento; appena si spegne, il termostato torna in Auto."
         }
       },
       "add_preset": {

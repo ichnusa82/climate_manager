@@ -1,10 +1,10 @@
 /*
- * Climate Manager – Cronotermostato a cavalieri
- * Card per Home Assistant: ogni cavaliere è un intervallo (15/30/60 min).
- * Cavaliere ALTO = comfort (dentro fascia), BASSO = ridotta (fuori fascia).
- * Salva con il servizio climate_manager.set_schedule.
+ * Climate Manager – Cronotermostato (elenco fasce)
+ * Card per Home Assistant: per ogni giorno un elenco di fasce orarie (inizio/fine)
+ * modificabili direttamente, invece dei cavalieri. Salva con il servizio
+ * climate_manager.set_schedule.
  */
-const CM_VERSION = "1.2.1";
+const CM_VERSION = "1.3.1";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 const I18N = {
@@ -14,11 +14,13 @@ const I18N = {
     comfort: "Comfort", eco: "Ridotta", inSlot: "In fascia", outSlot: "Fuori fascia",
     save: "Salva", undo: "Annulla", saved: "Programma salvato", unsaved: "Modifiche non salvate",
     copy: "Copia su…", copyTo: "Copia {day} su:", apply: "Applica", weekdays: "Lun–Ven", all: "Tutti",
-    allOn: "Tutto alto", allOff: "Tutto basso", week: "Settimana",
+    allOn: "Tutto il giorno", allOff: "Svuota giorno", week: "Settimana",
     notAuto: "Il termostato non è in Auto: il programma vale solo in modalità Auto.", toAuto: "Passa ad Auto",
     blocked: "Programma bloccato da calendario", missing: "Entità non trovata", noSchedule: "Questa entità non è un termostato Climate Manager",
-    error: "Errore nel salvataggio", hint: "Tocca o trascina sui cavalieri",
+    error: "Errore nel salvataggio",
     winter: "Clima Inverno", summer: "Clima Estate", seasonTip: "Sorgente del termostato: si cambia dal selettore Sorgente",
+    addSlot: "Aggiungi fascia", noSlots: "Nessuna fascia per questo giorno", also: "anche: ",
+    wholeDay: "Tutto il giorno", overnight: "Continua il giorno dopo",
   },
   en: {
     days: { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" },
@@ -26,65 +28,52 @@ const I18N = {
     comfort: "Comfort", eco: "Eco", inSlot: "In slot", outSlot: "Outside slot",
     save: "Save", undo: "Undo", saved: "Schedule saved", unsaved: "Unsaved changes",
     copy: "Copy to…", copyTo: "Copy {day} to:", apply: "Apply", weekdays: "Mon–Fri", all: "All",
-    allOn: "All up", allOff: "All down", week: "Week",
+    allOn: "All day", allOff: "Clear day", week: "Week",
     notAuto: "The thermostat is not in Auto: the schedule only applies in Auto mode.", toAuto: "Switch to Auto",
     blocked: "Schedule blocked by calendar", missing: "Entity not found", noSchedule: "This entity is not a Climate Manager thermostat",
-    error: "Save failed", hint: "Tap or drag over the pegs",
+    error: "Save failed",
     winter: "AC winter", summer: "AC summer", seasonTip: "Thermostat source: change it with the Source selector",
+    addSlot: "Add time slot", noSlots: "No time slots for this day", also: "also: ",
+    wholeDay: "All day", overnight: "Continues into the next day",
   },
 };
 
-/* ---------- conversione fasce <-> cavalieri (stessa logica dell'integrazione) ---------- */
+/* ---------- utilità orari / fasce ---------- */
 const toMin = (v) => {
   const [h, m] = String(v).split(":").map(Number);
   return h * 60 + (m || 0);
 };
 const fmt = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const uid = () => Math.random().toString(36).slice(2, 9);
 
-function slotActive(slots, wd, minutes) {
-  for (const s of slots) {
-    if (s.start < s.end) {
-      if (s.days.has(wd) && minutes >= s.start && minutes < s.end) return true;
-    } else {
-      if (s.days.has(wd) && minutes >= s.start) return true;
-      if (s.days.has((wd + 6) % 7) && minutes < s.end) return true;
-    }
-  }
-  return false;
-}
-
-function slotsToGrid(raw, step) {
-  const n = 1440 / step;
-  const slots = (raw || [])
+/* Una fascia "grezza" (dal backend) -> oggetto interno con giorni come Set e un id stabile. */
+function normalizeSlots(raw) {
+  return (raw || [])
     .map((s) => ({
+      id: uid(),
       days: new Set((s.days || []).map((d) => DAYS.indexOf(d)).filter((i) => i >= 0)),
-      start: toMin(s.start),
-      end: toMin(s.end),
+      start: s.start,
+      end: s.end,
     }))
-    .filter((s) => s.days.size);
-  return DAYS.map((_, wd) => Array.from({ length: n }, (_, i) => slotActive(slots, wd, i * step)));
+    .filter((s) => s.days.size && s.start && s.end);
 }
 
-function gridToSlots(grid, step) {
-  const map = new Map(); // "start-end" -> giorni
-  grid.forEach((pegs, wd) => {
-    let i = 0;
-    while (i < pegs.length) {
-      if (!pegs[i]) { i++; continue; }
-      let j = i;
-      while (j < pegs.length && pegs[j]) j++;
-      const key = `${fmt(i * step)}-${fmt((j * step) % 1440)}`; // fine a mezzanotte = 00:00
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(DAYS[wd]);
-      i = j;
-    }
-  });
-  return [...map.entries()]
-    .map(([k, days]) => {
-      const [start, end] = k.split("-");
-      return { days, start, end };
-    })
-    .sort((a, b) => DAYS.indexOf(a.days[0]) - DAYS.indexOf(b.days[0]) || a.start.localeCompare(b.start));
+/* Inverso: dall'elenco interno al formato atteso dal servizio climate_manager.set_schedule. */
+function denormalizeSlots(slots) {
+  return slots
+    .filter((s) => s.days.size)
+    .map((s) => ({ days: DAYS.filter((_, i) => s.days.has(i)), start: s.start, end: s.end }));
+}
+
+function cloneSlots(slots) {
+  return slots.map((s) => ({ id: s.id, days: new Set(s.days), start: s.start, end: s.end }));
+}
+
+/* Firma canonica (ordine indipendente) per capire se ci sono modifiche non salvate. */
+function slotsSignature(slots) {
+  const arr = denormalizeSlots(slots).map((s) => ({ days: s.days, start: s.start, end: s.end }));
+  arr.sort((a, b) => a.start.localeCompare(b.start) || a.days.join(",").localeCompare(b.days.join(",")));
+  return JSON.stringify(arr);
 }
 
 /* ---------- card ---------- */
@@ -93,16 +82,15 @@ class ClimateManagerScheduleCard extends HTMLElement {
     const id = Object.keys(hass.states).find(
       (e) => e.startsWith("climate.") && Array.isArray(hass.states[e].attributes.schedule)
     );
-    return { entity: id || "", step: 30 };
+    return { entity: id || "" };
   }
 
   setConfig(config) {
     if (!config.entity) throw new Error("Specifica 'entity' (climate.xxx)");
-    const step = Number(config.step || 30);
-    if (![15, 30, 60].includes(step)) throw new Error("'step' deve essere 15, 30 o 60");
-    this._config = { show_week: true, ...config, step };
-    this._grid = null;
-    this._saved = null;
+    this._config = { show_week: true, ...config };
+    this._slots = [];
+    this._savedSlots = [];
+    this._savedSig = slotsSignature([]);
     this._sig = null;
     this._dirty = false;
     this._copyOpen = false;
@@ -122,19 +110,44 @@ class ClimateManagerScheduleCard extends HTMLElement {
       const sig = JSON.stringify(sched);
       if (sig !== this._sig && !this._dirty && !this._saving) {
         this._sig = sig;
-        this._grid = slotsToGrid(sched, this._config.step);
-        this._saved = this._grid.map((d) => d.slice());
+        this._slots = normalizeSlots(sched);
+        this._savedSlots = cloneSlots(this._slots);
+        this._savedSig = slotsSignature(this._slots);
       }
     }
     this._render();
   }
 
-  getCardSize() { return this._config?.show_week ? 7 : 4; }
+  getCardSize() { return this._config?.show_week ? 6 : 4; }
   getGridOptions() { return { columns: 12, min_columns: 6, rows: "auto" }; }
 
   get _t() {
     const lang = (this._hass?.locale?.language || this._hass?.language || "en").toLowerCase();
     return lang.startsWith("it") ? I18N.it : I18N.en;
+  }
+
+  _daySlots() {
+    return this._slots.filter((s) => s.days.has(this._day)).sort((a, b) => a.start.localeCompare(b.start));
+  }
+
+  /* segmenti [inizio,fine] in minuti per la barra settimanale, gestendo mezzanotte e "tutto il giorno" */
+  _daySegments(wd) {
+    const segs = [];
+    this._slots.forEach((s) => {
+      if (!s.days.has(wd)) return;
+      const a = toMin(s.start), b = toMin(s.end);
+      if (a === b) segs.push([0, 1440]);
+      else if (a < b) segs.push([a, b]);
+      else { segs.push([a, 1440]); segs.push([0, b]); }
+    });
+    segs.sort((x, y) => x[0] - y[0]);
+    const merged = [];
+    for (const seg of segs) {
+      const last = merged[merged.length - 1];
+      if (last && seg[0] <= last[1]) last[1] = Math.max(last[1], seg[1]);
+      else merged.push(seg.slice());
+    }
+    return merged;
   }
 
   /* ---------- rendering ---------- */
@@ -155,9 +168,9 @@ class ClimateManagerScheduleCard extends HTMLElement {
     err.hidden = true;
     this._renderHeader(st);
     this._renderTabs();
-    this._renderPegs();
+    this._renderSlotList();
     this._renderWeek();
-    this._renderFooter(st);
+    this._renderFooter();
   }
 
   _build() {
@@ -174,19 +187,13 @@ class ClimateManagerScheduleCard extends HTMLElement {
           <div class="warn" id="warn" hidden></div>
           <div class="tabs" id="tabs"></div>
           <div class="dayname" id="dayname"></div>
-          <div class="board">
-            <div class="scale"><span class="up"></span><span class="down"></span></div>
-            <div class="pegwrap">
-              <div class="pegs" id="pegs"></div>
-              <div class="now" id="now" hidden></div>
-              <div class="hours" id="hours"></div>
-            </div>
-          </div>
+          <div class="slotlist" id="slotlist"></div>
+          <button class="btn ghost addslot" id="addslot"><ha-icon icon="mdi:plus"></ha-icon><span></span></button>
           <div class="legend" id="legend"></div>
           <div class="tools">
             <button class="btn ghost" id="copy"><ha-icon icon="mdi:content-copy"></ha-icon><span></span></button>
-            <button class="btn ghost" id="allon"><ha-icon icon="mdi:arrow-up-bold"></ha-icon><span></span></button>
-            <button class="btn ghost" id="alloff"><ha-icon icon="mdi:arrow-down-bold"></ha-icon><span></span></button>
+            <button class="btn ghost" id="allon"><ha-icon icon="mdi:calendar-check"></ha-icon><span></span></button>
+            <button class="btn ghost" id="alloff"><ha-icon icon="mdi:calendar-remove"></ha-icon><span></span></button>
           </div>
           <div class="copypanel" id="copypanel" hidden></div>
           <div class="week" id="week"></div>
@@ -199,35 +206,7 @@ class ClimateManagerScheduleCard extends HTMLElement {
       </ha-card>`;
     const $ = (id) => this.shadowRoot.getElementById(id);
 
-    // cavalieri: tocco singolo o trascinamento (mouse e touch)
-    const pegs = $("pegs");
-    const pegAt = (e) => {
-      const el = this.shadowRoot.elementFromPoint(e.clientX, e.clientY);
-      const p = el?.closest?.(".peg");
-      return p && pegs.contains(p) ? Number(p.dataset.i) : null;
-    };
-    pegs.addEventListener("pointerdown", (e) => {
-      const i = pegAt(e);
-      if (i === null) return;
-      e.preventDefault();
-      pegs.setPointerCapture(e.pointerId);
-      this._paint = !this._grid[this._day][i];
-      this._last = i;
-      this._setPeg(i, this._paint);
-    });
-    pegs.addEventListener("pointermove", (e) => {
-      if (this._paint === undefined) return;
-      const i = pegAt(e);
-      if (i === null || i === this._last) return;
-      const [a, b] = this._last < i ? [this._last, i] : [i, this._last];
-      for (let k = a; k <= b; k++) this._setPeg(k, this._paint, false);
-      this._last = i;
-      this._afterEdit();
-    });
-    const stop = () => { this._paint = undefined; this._last = undefined; };
-    pegs.addEventListener("pointerup", stop);
-    pegs.addEventListener("pointercancel", stop);
-
+    $("addslot").addEventListener("click", () => this._addSlot());
     $("copy").addEventListener("click", () => {
       this._copyOpen = !this._copyOpen;
       this._copyTargets = new Set();
@@ -236,7 +215,7 @@ class ClimateManagerScheduleCard extends HTMLElement {
     $("allon").addEventListener("click", () => this._fillDay(true));
     $("alloff").addEventListener("click", () => this._fillDay(false));
     $("undo").addEventListener("click", () => {
-      this._grid = this._saved.map((d) => d.slice());
+      this._slots = cloneSlots(this._savedSlots);
       this._dirty = false;
       this._msg = "";
       this._render();
@@ -274,7 +253,7 @@ class ClimateManagerScheduleCard extends HTMLElement {
     $("info").innerHTML = `${cur}${tgt}${badge}${season}<span class="mode">${mode}</span>`;
 
     const warn = $("warn");
-    const hasSlots = this._saved?.some((d) => d.some(Boolean));
+    const hasSlots = this._savedSlots.length > 0;
     if (a.blocked) {
       warn.hidden = false;
       warn.innerHTML = `<ha-icon icon="mdi:calendar-lock"></ha-icon><span>${t.blocked}</span>`;
@@ -290,7 +269,7 @@ class ClimateManagerScheduleCard extends HTMLElement {
     const legend = $("legend");
     const c = contact ? t.inSlot : `${t.comfort} ${num(a.comfort_temperature)} ${unit}`;
     const e = contact ? t.outSlot : `${t.eco} ${num(a.eco_temperature)} ${unit}`;
-    legend.innerHTML = `<span><i class="sw on"></i>${c}</span><span><i class="sw off"></i>${e}</span><span class="hint">${t.hint}</span>`;
+    legend.innerHTML = `<span><i class="sw on"></i>${c}</span><span><i class="sw off"></i>${e}</span>`;
   }
 
   _renderTabs() {
@@ -298,7 +277,7 @@ class ClimateManagerScheduleCard extends HTMLElement {
     const tabs = this.shadowRoot.getElementById("tabs");
     const today = (new Date().getDay() + 6) % 7;
     tabs.innerHTML = DAYS.map((d, i) => {
-      const changed = this._saved && this._grid[i].some((v, k) => v !== this._saved[i][k]);
+      const changed = this._daySlotsChanged(i);
       return `<button class="tab ${i === this._day ? "sel" : ""} ${i === today ? "today" : ""}" data-d="${i}">${t.days[d]}${changed ? '<i class="dot"></i>' : ""}</button>`;
     }).join("");
     tabs.querySelectorAll(".tab").forEach((b) =>
@@ -311,30 +290,51 @@ class ClimateManagerScheduleCard extends HTMLElement {
     this.shadowRoot.getElementById("dayname").textContent = t.daysLong[DAYS[this._day]];
   }
 
-  _renderPegs() {
-    const step = this._config.step;
-    const n = 1440 / step;
-    const pegs = this.shadowRoot.getElementById("pegs");
-    if (pegs.childElementCount !== n) {
-      pegs.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-      pegs.innerHTML = Array.from({ length: n }, (_, i) => {
-        const m = i * step;
-        const cls = m % 60 === 0 ? (m % 360 === 0 ? "h6" : "h") : "";
-        return `<div class="peg ${cls}" data-i="${i}" title="${fmt(m)}–${fmt((m + step) % 1440)}"><span class="knob"></span></div>`;
-      }).join("");
-      const hours = this.shadowRoot.getElementById("hours");
-      hours.innerHTML = [0, 3, 6, 9, 12, 15, 18, 21, 24]
-        .map((h) => `<span style="left:${(h / 24) * 100}%">${h}</span>`)
-        .join("");
+  _daySlotsChanged(wd) {
+    const now = slotsSignature(this._slots.filter((s) => s.days.has(wd)));
+    const saved = slotsSignature(this._savedSlots.filter((s) => s.days.has(wd)));
+    return now !== saved;
+  }
+
+  _renderSlotList() {
+    const t = this._t;
+    const list = this.shadowRoot.getElementById("slotlist");
+    const rows = this._daySlots();
+    // se non è cambiato niente per questo giorno non si ricostruisce il DOM:
+    // altrimenti ogni aggiornamento di stato (es. la temperatura attuale) chiuderebbe
+    // il selettore ora nativo appena aperto
+    const sig = JSON.stringify([this._day, rows.map((s) => [s.id, s.start, s.end, [...s.days]])]);
+    if (list.dataset.sig === sig) return;
+    list.dataset.sig = sig;
+    if (!rows.length) {
+      list.innerHTML = `<div class="empty">${t.noSlots}</div>`;
+      return;
     }
-    const day = this._grid[this._day];
-    [...pegs.children].forEach((p, i) => p.classList.toggle("on", day[i]));
-    // linea dell'ora attuale sul giorno di oggi
-    const now = new Date();
-    const nowEl = this.shadowRoot.getElementById("now");
-    const today = (now.getDay() + 6) % 7;
-    nowEl.hidden = today !== this._day;
-    nowEl.style.left = `${((now.getHours() * 60 + now.getMinutes()) / 1440) * 100}%`;
+    list.innerHTML = rows.map((s) => {
+      const wholeDay = s.start === s.end;
+      const overnight = !wholeDay && s.end < s.start;
+      const others = [...s.days].filter((d) => d !== this._day).sort((a, b) => a - b);
+      const alsoLabel = others.length ? `${t.also}${others.map((d) => t.days[DAYS[d]]).join(", ")}` : "";
+      const flag = wholeDay
+        ? `<span class="flag" title="${t.wholeDay}"><ha-icon icon="mdi:calendar-today"></ha-icon></span>`
+        : overnight
+          ? `<span class="flag" title="${t.overnight}"><ha-icon icon="mdi:weather-night"></ha-icon></span>`
+          : "";
+      return `<div class="slot-row" data-id="${s.id}">
+        <input type="time" class="t-start" value="${s.start}">
+        <span class="dash">–</span>
+        <input type="time" class="t-end" value="${s.end}">
+        ${flag}
+        ${alsoLabel ? `<span class="also">${alsoLabel}</span>` : ""}
+        <button class="icon-btn del" title="${t.addSlot}"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>
+      </div>`;
+    }).join("");
+    list.querySelectorAll(".slot-row").forEach((row) => {
+      const id = row.dataset.id;
+      row.querySelector(".t-start").addEventListener("change", (e) => this._updateSlotTime(id, "start", e.target.value));
+      row.querySelector(".t-end").addEventListener("change", (e) => this._updateSlotTime(id, "end", e.target.value));
+      row.querySelector(".del").addEventListener("click", () => this._deleteSlot(id));
+    });
   }
 
   _renderWeek() {
@@ -342,22 +342,13 @@ class ClimateManagerScheduleCard extends HTMLElement {
     const week = this.shadowRoot.getElementById("week");
     if (!this._config.show_week) { week.hidden = true; return; }
     week.hidden = false;
-    const step = this._config.step;
     const now = new Date();
     const today = (now.getDay() + 6) % 7;
     const pct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
     week.innerHTML = `<div class="wtitle">${t.week}</div>` + DAYS.map((d, wd) => {
-      // segmenti continui invece di un div per cavaliere
-      const segs = [];
-      const pegs = this._grid[wd];
-      let i = 0;
-      while (i < pegs.length) {
-        if (!pegs[i]) { i++; continue; }
-        let j = i;
-        while (j < pegs.length && pegs[j]) j++;
-        segs.push(`<i style="left:${(i * step / 1440) * 100}%;width:${((j - i) * step / 1440) * 100}%" title="${fmt(i * step)}–${fmt((j * step) % 1440)}"></i>`);
-        i = j;
-      }
+      const segs = this._daySegments(wd).map(([a, b]) =>
+        `<i style="left:${(a / 1440) * 100}%;width:${((b - a) / 1440) * 100}%" title="${fmt(a)}–${fmt(b % 1440)}"></i>`
+      );
       const mark = wd === today ? `<b style="left:${pct}%"></b>` : "";
       return `<div class="wrow ${wd === this._day ? "sel" : ""}" data-d="${wd}"><span>${t.days[d]}</span><div class="bar">${segs.join("")}${mark}</div></div>`;
     }).join("");
@@ -372,6 +363,7 @@ class ClimateManagerScheduleCard extends HTMLElement {
   _renderFooter() {
     const t = this._t;
     const $ = (id) => this.shadowRoot.getElementById(id);
+    $("addslot").querySelector("span").textContent = t.addSlot;
     $("copy").querySelector("span").textContent = t.copy;
     $("allon").querySelector("span").textContent = t.allOn;
     $("alloff").querySelector("span").textContent = t.allOff;
@@ -410,7 +402,12 @@ class ClimateManagerScheduleCard extends HTMLElement {
         })
       );
       panel.querySelector("#applycopy").addEventListener("click", () => {
-        this._copyTargets.forEach((i) => (this._grid[i] = this._grid[this._day].slice()));
+        const sourceSlots = this._slots.filter((s) => s.days.has(this._day));
+        this._copyTargets.forEach((target) => {
+          this._slots.forEach((s) => s.days.delete(target));
+          sourceSlots.forEach((s) => s.days.add(target));
+        });
+        this._slots = this._slots.filter((s) => s.days.size > 0);
         this._copyOpen = false;
         this._afterEdit();
       });
@@ -418,18 +415,51 @@ class ClimateManagerScheduleCard extends HTMLElement {
   }
 
   /* ---------- modifiche ---------- */
-  _setPeg(i, value, refresh = true) {
-    this._grid[this._day][i] = value;
-    if (refresh) this._afterEdit();
+  _addSlot() {
+    const existing = this._daySlots();
+    let start = "08:00", end = "09:00";
+    const last = existing[existing.length - 1];
+    if (last && last.start !== last.end && toMin(last.end) < 1380) {
+      start = last.end;
+      end = fmt(toMin(last.end) + 60);
+    }
+    this._slots.push({ id: uid(), days: new Set([this._day]), start, end });
+    this._afterEdit();
+  }
+
+  _updateSlotTime(id, field, value) {
+    if (!value) return;
+    const slot = this._slots.find((s) => s.id === id);
+    if (!slot) return;
+    if (slot.days.size > 1) {
+      // non tocca gli altri giorni che condividono questa fascia: la separa
+      slot.days.delete(this._day);
+      const copy = { id: uid(), days: new Set([this._day]), start: slot.start, end: slot.end };
+      copy[field] = value;
+      this._slots.push(copy);
+    } else {
+      slot[field] = value;
+    }
+    this._afterEdit();
+  }
+
+  _deleteSlot(id) {
+    const slot = this._slots.find((s) => s.id === id);
+    if (!slot) return;
+    slot.days.delete(this._day);
+    if (slot.days.size === 0) this._slots = this._slots.filter((s) => s !== slot);
+    this._afterEdit();
   }
 
   _fillDay(value) {
-    this._grid[this._day] = this._grid[this._day].map(() => value);
+    this._slots.forEach((s) => s.days.delete(this._day));
+    this._slots = this._slots.filter((s) => s.days.size > 0);
+    if (value) this._slots.push({ id: uid(), days: new Set([this._day]), start: "00:00", end: "00:00" });
     this._afterEdit();
   }
 
   _afterEdit() {
-    this._dirty = JSON.stringify(this._grid) !== JSON.stringify(this._saved);
+    this._dirty = slotsSignature(this._slots) !== this._savedSig;
     this._msg = "";
     this._msgErr = false;
     this._render();
@@ -441,9 +471,10 @@ class ClimateManagerScheduleCard extends HTMLElement {
     this._render();
     try {
       await this._hass.callService("climate_manager", "set_schedule", {
-        slots: gridToSlots(this._grid, this._config.step),
+        slots: denormalizeSlots(this._slots),
       }, { entity_id: this._config.entity });
-      this._saved = this._grid.map((d) => d.slice());
+      this._savedSlots = cloneSlots(this._slots);
+      this._savedSig = slotsSignature(this._slots);
       this._dirty = false;
       this._sig = null; // ricarica dallo stato appena arriva l'aggiornamento
       this._msg = t.saved;
@@ -487,25 +518,21 @@ const STYLE = `
   .tab.sel { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
   .tab .dot { position:absolute; top:3px; right:4px; width:6px; height:6px; border-radius:50%; background: var(--warning-color, orange); }
   .dayname { margin:10px 0 6px; font-size:.85em; color: var(--secondary-text-color); }
-  .board { display:flex; gap:6px; }
-  .scale { display:flex; flex-direction:column; justify-content:space-between; height:72px; }
-  .scale span { width:6px; flex:1; border-radius:3px; } .scale .up { background: var(--cm-on); margin-bottom:2px; } .scale .down { background: var(--cm-off); margin-top:2px; }
-  .pegwrap { position:relative; flex:1; padding-bottom:18px; }
-  .pegs { display:grid; gap:2px; height:72px; touch-action:none; user-select:none; -webkit-user-select:none; cursor:pointer; }
-  .peg { position:relative; background: var(--secondary-background-color, rgba(127,127,127,.12)); border-radius:3px; }
-  .peg.h { box-shadow: -1px 0 0 0 var(--divider-color); }
-  .peg.h6 { box-shadow: -2px 0 0 0 var(--secondary-text-color); }
-  .knob { position:absolute; left:0; right:0; height:46%; bottom:0; border-radius:3px; background: var(--cm-off);
-          opacity:.55; transition: bottom .12s ease, background .12s ease, opacity .12s; }
-  .peg.on .knob { bottom:54%; background: var(--cm-on); opacity:1; }
-  .peg:hover .knob { filter: brightness(1.15); }
-  .now { position:absolute; top:-4px; height:80px; width:2px; background: var(--error-color, red); pointer-events:none; border-radius:1px; }
-  .hours { position:absolute; left:0; right:0; bottom:0; height:16px; font-size:.72em; color: var(--secondary-text-color); }
-  .hours span { position:absolute; transform: translateX(-50%); }
-  .hours span:first-child { transform:none; } .hours span:last-child { transform: translateX(-100%); }
-  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:.85em; margin-top:6px; align-items:center; }
+  .slotlist { display:flex; flex-direction:column; gap:8px; }
+  .empty { color: var(--secondary-text-color); font-size:.88em; padding:10px 2px; }
+  .slot-row { display:flex; align-items:center; gap:8px; background: var(--secondary-background-color, rgba(127,127,127,.08));
+              border-radius:10px; padding:8px 10px; flex-wrap:wrap; }
+  .slot-row input[type=time] { font: inherit; font-variant-numeric: tabular-nums; background: var(--card-background-color, #222);
+              color: var(--primary-text-color); border:1px solid var(--divider-color); border-radius:6px; padding:4px 6px; }
+  .slot-row .dash { color: var(--secondary-text-color); }
+  .slot-row .flag ha-icon { --mdc-icon-size:16px; color: var(--secondary-text-color); display:flex; }
+  .slot-row .also { font-size:.78em; color: var(--secondary-text-color); }
+  .slot-row .del { margin-left:auto; background:none; border:none; color: var(--secondary-text-color); cursor:pointer;
+              display:flex; align-items:center; padding:4px; border-radius:50%; }
+  .slot-row .del:hover { color: var(--error-color); background: rgba(var(--rgb-error-color,219,68,55),.1); }
+  .addslot { margin-top:2px; align-self:flex-start; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:.85em; margin-top:10px; align-items:center; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
-  .legend .hint { margin-left:auto; color: var(--secondary-text-color); font-size:.92em; }
   .sw { width:12px; height:12px; border-radius:3px; display:inline-block; } .sw.on { background: var(--cm-on); } .sw.off { background: var(--cm-off); opacity:.7; }
   .tools { display:flex; gap:6px; margin-top:12px; flex-wrap:wrap; }
   .btn { font: inherit; font-size:.88em; border-radius:8px; padding:6px 12px; cursor:pointer; border:1px solid var(--divider-color);
@@ -541,8 +568,8 @@ if (!customElements.get("climate-manager-schedule-card")) {
   window.customCards.push({
     type: "climate-manager-schedule-card",
     name: "Climate Manager – Cronotermostato",
-    description: "Programma settimanale a cavalieri per i termostati Climate Manager",
-    preview: false,
+    description: "Programma settimanale con elenco fasce orarie per i termostati Climate Manager",
+    preview: true,
     documentationURL: "https://github.com/ichnusa82/climate_manager",
   });
   console.info(`%c CLIMATE-MANAGER-SCHEDULE-CARD %c ${CM_VERSION} `, "background:#ff8a00;color:#fff", "background:#333;color:#fff");

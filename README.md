@@ -4,12 +4,14 @@
 
 Integrazione personalizzata per Home Assistant che gestisce le zone di riscaldamento e raffrescamento: un termostato per ogni zona, con valvole, caldaia, pompa, climatizzatore, fasce orarie, finestre e antigelo.
 
-Ogni zona diventa un'entità `climate` più alcune entità di supporto, e si configura tutta da interfaccia, senza YAML. Con l'integrazione arrivano anche tre card per la dashboard.
+Ogni zona diventa un'entità `climate` più alcune entità di supporto, e si configura tutta da interfaccia, senza YAML. Con l'integrazione arrivano anche le card per la dashboard.
 
 <p align="center">
-  <img src="docs/images/card-termostato.png" alt="Card termostato" width="320">
+  <img src="docs/images/card-termostato.png" alt="Card termostato + programma" width="260">
   &nbsp;
-  <img src="docs/images/card-cronotermostato.png" alt="Card cronotermostato" width="320">
+  <img src="docs/images/card-cronotermostato.png" alt="Card cronotermostato" width="260">
+  &nbsp;
+  <img src="docs/images/card-lucchetto.png" alt="Card bloccata dal lucchetto" width="260">
 </p>
 
 ## Cosa fa
@@ -21,10 +23,11 @@ Ogni zona diventa un'entità `climate` più alcune entità di supporto, e si con
 - **Preset:** per scegliere quali valvole tenere attive (utile se una zona ha più elettrovalvole).
 - **Setpoint caldaia:** un setpoint unico, condiviso da tutte le zone con la stessa caldaia, con valore di override.
 - **Fasce orarie (cronotermostato):** comfort dentro le fasce, ridotta fuori. Funzionano con la sonda e con il termostato fisico, in caldo e in freddo.
-- **Calendari di blocco:** se un calendario è attivo, il programma si blocca (spegne o usa la temperatura ridotta).
+- **Calendari di blocco:** se un calendario è attivo, il programma si blocca (spegne o usa la temperatura ridotta), con un ingresso opzionale per sospendere il blocco al volo.
+- **Modalità vacanze:** un'entità opzionale che, quando attiva, forza il termostato su Spento e lo rimette in Auto appena si disattiva.
 - **Finestre:** se una finestra resta aperta oltre il ritardo, la zona si sospende.
 - **Antigelo:** sotto la temperatura impostata scalda sempre, anche da spento.
-- **Card incluse:** termostato, selettore e cronotermostato a cavalieri.
+- **Card incluse:** card unica termostato + programma (con lucchetto opzionale per bloccare la regolazione), cronotermostato separato (facoltativo) e selettore.
 
 ## Installazione
 
@@ -60,6 +63,9 @@ Aggiungi l'integrazione una volta **per ogni zona**. Il modulo chiede:
 | Temperatura comfort / ridotta | Usate in Auto, in caldo, dentro e fuori dalle fasce (di default 20 / 17 °C) |
 | Temperatura comfort / ridotta estate | Usate in Auto con Climatizzatore Estate (di default 26 / 28 °C) |
 | Calendari di blocco e modalità | Cosa fare quando un calendario è attivo |
+| Ingresso che sospende il blocco da calendario | Opzionale: pulsante/ingresso che, fuori fascia con un calendario di blocco attivo, sospende il blocco al primo tocco e lo ripristina al secondo (vedi [sotto](#calendari-di-blocco-e-bypass)) |
+| Relè da attivare mentre il blocco è sospeso | Opzionale: si accende mentre il blocco è sospeso dall'ingresso qui sopra |
+| Entità vacanze | Opzionale: calendario, switch, `input_boolean` o `binary_sensor`. Finché è accesa il termostato resta su Spento; appena si spegne torna in Auto |
 | Sensore Finestra / Ritardo | Sensori di apertura e minuti prima di sospendere |
 | Antigelo Temperatura | Sotto questa temperatura scalda sempre. 0 = disattivato |
 | Abilita modalità freddo | Mostra la modalità Freddo e la sorgente Climatizzatore Estate (serve il climatizzatore) |
@@ -127,6 +133,19 @@ La caldaia e la pompa si accendono quando almeno una zona chiede calore con il r
 ### Priorità
 L'antigelo ha la precedenza su tutto, poi vengono finestra aperta e blocco calendario, infine le regole normali.
 
+### Calendari di blocco e bypass
+
+Con un **ingresso che sospende il blocco** configurato (tipicamente un pulsante fisico o un `input_button`), il comportamento è:
+
+- **In fascia oraria, oppure con le vacanze attive** (e il bypass non è già attivo): il pulsante non fa nulla.
+- **Fuori fascia oraria, con un calendario di blocco attivo:** il primo tocco sospende il blocco (il termostato passa da Auto a Caldo e, se configurato, accende il relè di bypass); il secondo tocco ripristina il blocco (torna in Auto e spegne il relè).
+- **Bypass già attivo:** il pulsante lo disattiva sempre, anche se nel frattempo si attivano le vacanze — riporta il termostato in Auto e spegne il relè.
+- Se le vacanze sono attive, il relè di bypass resta comunque spento, anche a bypass "logicamente" attivo.
+
+### Modalità vacanze
+
+Con un'**entità vacanze** configurata, quando si accende il termostato va subito su Spento (antigelo escluso); quando si spegne torna in Auto. Utile per i periodi di assenza prolungata, senza dover toccare i calendari di blocco o il programma.
+
 ## Card per la dashboard
 
 Le card si caricano in automatico con l'integrazione: non serve aggiungere risorse.
@@ -135,15 +154,21 @@ Le card si caricano in automatico con l'integrazione: non serve aggiungere risor
 
 > Se in passato hai copiato `climate-manager-card.js` in `/config/www`, togli la risorsa `/local/climate-manager-card.js` dalla dashboard e cancella il file.
 
-### Termostato
-Quadrante con setpoint trascinabile, pulsanti delle modalità, sorgente, preset e riga di stato.
+### Termostato + Programma (card consigliata)
+
+Un'unica card con due tab in alto, **Termostato** e **Programma**: il quadrante con setpoint trascinabile, pulsanti delle modalità, sorgente, preset e riga di stato da un lato, il cronotermostato dall'altro — senza dover aggiungere due card separate. Il tab scelto resta memorizzato per quella card.
+
+Un **lucchetto** opzionale in alto blocca quadrante, pulsanti e impostazioni: un tocco per bloccare, una pressione prolungata (circa mezzo secondo) sul lucchetto per sbloccare, per evitare blocchi o sblocchi accidentali.
 
 ```yaml
-type: custom:climate-manager-card
+type: custom:climate-manager-full-card
 entity: climate.salone
 name: Salone                   # facoltativo
 show_modes: true               # facoltativo
 show_presets: true             # facoltativo
+lock_enabled: true             # facoltativo: mostra il lucchetto
+show_schedule_tab: true        # facoltativo: false se usi una card Cronotermostato separata
+show_week: true                # facoltativo: riepilogo della settimana nel tab Programma
 selects:                       # facoltativo: pulsanti per uno o più select
   - select.salone_sorgente_caldo_freddo
 entities:                      # facoltativo: riga di stato
@@ -151,6 +176,8 @@ entities:                      # facoltativo: riga di stato
     name: Caldaia
   - binary_sensor.finestra_salone
 ```
+
+Se preferisci tenere il programma su una card a parte (per esempio per vederlo senza cambiare tab), imposta `show_schedule_tab: false` e aggiungi la card Cronotermostato qui sotto.
 
 ### Selettore
 Pulsanti per qualsiasi `select` o `input_select`, nello stesso stile.
@@ -162,14 +189,13 @@ entity: select.salone_sorgente_caldo_freddo
 
 Le voci della Sorgente hanno icone fisse: Riscaldamento `mdi:water-boiler`, Climatizzatore Inverno `mdi:sun-snowflake-variant`, Climatizzatore Estate `mdi:snowflake`, Misto `mdi:fire-circle`. Con `icons:` puoi sceglierne altre.
 
-### Cronotermostato a cavalieri
+### Cronotermostato (facoltativo, come card separata)
 
-Ogni cavaliere è un intervallo di tempo: **alto = comfort / in fascia**, **basso = ridotta / fuori fascia**. Tocca o trascina per cambiarli, copia un giorno sugli altri e premi **Salva**. Un'etichetta mostra Clima Inverno o Clima Estate quando la sorgente è il climatizzatore.
+Un elenco di fasce orarie modificabili direttamente per ogni giorno (orario di inizio e fine), con riepilogo della settimana. È lo stesso programma già incluso nel tab **Programma** della card unica: usa questa card a parte solo se preferisci vederlo senza cambiare tab, e in quel caso disattiva `show_schedule_tab` nella card unica per non duplicarlo.
 
 ```yaml
 type: custom:climate-manager-schedule-card
 entity: climate.salone
-step: 30          # 15, 30 o 60 minuti (facoltativo)
 show_week: true   # riepilogo della settimana (facoltativo)
 title: Salone     # facoltativo
 ```
@@ -211,6 +237,8 @@ Italiano e inglese, secondo la lingua di Home Assistant.
 **In Auto il termostato fisico non accende niente.** Dentro la fascia la zona lavora solo se anche il contatto chiede.
 
 **Non vedo la modalità Freddo.** Serve un climatizzatore configurato e l'opzione *Abilita modalità freddo* attiva.
+
+**Non trovo più la vecchia card termostato o quella a cavalieri in "Aggiungi card".** Sono state ritirate: ora c'è un'unica card **Termostato + Programma** (`custom:climate-manager-full-card`) che le sostituisce entrambe, più la card Cronotermostato se preferisci il programma separato. Le dashboard YAML con `type: custom:climate-manager-card` o `custom:climate-manager-schedule-card` esistenti continuano a funzionare: solo la vecchia card a cavalieri non è più disponibile.
 
 **La card non si aggiorna dopo un aggiornamento.** Ricarica il browser; sul tablet svuota la cache di Fully Kiosk.
 

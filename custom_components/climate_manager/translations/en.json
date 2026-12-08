@@ -19,6 +19,9 @@
           "cool_eco_temp": "Summer reduced temperature, outside the slots (°C)",
           "block_calendars": "Blocking calendars (if one is active, the schedule is blocked)",
           "block_mode": "While blocked, in Auto mode",
+          "block_override_entity": "Input that suspends the calendar block (optional)",
+          "block_override_relay": "Relay to activate while the calendar block is suspended (optional)",
+          "vacation_entity": "Entity for vacation mode: when active forces Off, when it ends switches back to Auto (optional)",
           "pump": "Pump start output (optional)",
           "cooling_enabled": "Enable cooling mode (air conditioner)",
           "hot_tolerance": "Heating tolerance (°C)",
@@ -35,7 +38,10 @@
         "data_description": {
           "windows": "Window or door opening sensors. If one stays open longer than the delay, heating is suspended.",
           "antifreeze_temp": "Below this temperature the thermostat always heats, even when off. 0 = antifreeze disabled.",
-          "window_delay": "Minutes of open window before heating is suspended. 0 = immediately."
+          "window_delay": "Minutes of open window before heating is suspended. 0 = immediately.",
+          "block_override_entity": "When this entity turns on, the calendar block is temporarily suspended; it is re-enabled the next time the same entity turns on.",
+          "block_override_relay": "Turned on while the block is suspended by the input above, off when the block is restored.",
+          "vacation_entity": "A calendar, switch, input_boolean or binary_sensor. While it is on the thermostat stays Off; as soon as it turns off, the thermostat switches back to Auto."
         }
       }
     },
@@ -79,6 +85,9 @@
           "cool_eco_temp": "Summer reduced temperature, outside the slots (°C)",
           "block_calendars": "Blocking calendars (if one is active, the schedule is blocked)",
           "block_mode": "While blocked, in Auto mode",
+          "block_override_entity": "Input that suspends the calendar block (optional)",
+          "block_override_relay": "Relay to activate while the calendar block is suspended (optional)",
+          "vacation_entity": "Entity for vacation mode: when active forces Off, when it ends switches back to Auto (optional)",
           "pump": "Pump start output (optional)",
           "cooling_enabled": "Enable cooling mode (air conditioner)",
           "hot_tolerance": "Heating tolerance (°C)",
@@ -96,7 +105,10 @@
         "data_description": {
           "windows": "Window or door opening sensors. If one stays open longer than the delay, heating is suspended.",
           "antifreeze_temp": "Below this temperature the thermostat always heats, even when off. 0 = antifreeze disabled.",
-          "window_delay": "Minutes of open window before heating is suspended. 0 = immediately."
+          "window_delay": "Minutes of open window before heating is suspended. 0 = immediately.",
+          "block_override_entity": "When this entity turns on, the calendar block is temporarily suspended; it is re-enabled the next time the same entity turns on.",
+          "block_override_relay": "Turned on while the block is suspended by the input above, off when the block is restored.",
+          "vacation_entity": "A calendar, switch, input_boolean or binary_sensor. While it is on the thermostat stays Off; as soon as it turns off, the thermostat switches back to Auto."
         }
       },
       "add_preset": {

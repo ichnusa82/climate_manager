@@ -4,12 +4,14 @@
 
 A custom integration for Home Assistant that manages heating and cooling zones: one thermostat per zone, with valves, boiler, pump, air conditioner, time slots, windows and antifreeze.
 
-Each zone becomes a `climate` entity plus a few supporting entities, and everything is configured from the UI, with no YAML. Three dashboard cards come with the integration.
+Each zone becomes a `climate` entity plus a few supporting entities, and everything is configured from the UI, with no YAML. The integration also comes with dashboard cards.
 
 <p align="center">
-  <img src="docs/images/card-termostato.png" alt="Thermostat card" width="320">
+  <img src="docs/images/card-termostato.png" alt="Thermostat + schedule card" width="260">
   &nbsp;
-  <img src="docs/images/card-cronotermostato.png" alt="Schedule card" width="320">
+  <img src="docs/images/card-cronotermostato.png" alt="Schedule card" width="260">
+  &nbsp;
+  <img src="docs/images/card-lucchetto.png" alt="Card locked by the padlock" width="260">
 </p>
 
 ## Features
@@ -21,10 +23,11 @@ Each zone becomes a `climate` entity plus a few supporting entities, and everyth
 - **Presets:** choose which valves stay active (useful when a zone has several valves).
 - **Boiler setpoint:** a single setpoint shared by all zones using the same boiler, with an override value.
 - **Time slots (programmable thermostat):** comfort inside the slots, reduced outside. They work with the sensor and the physical thermostat, for heating and cooling.
-- **Blocking calendars:** if a calendar is active, the schedule is blocked (turns off or uses the reduced temperature).
+- **Blocking calendars:** if a calendar is active, the schedule is blocked (turns off or uses the reduced temperature), with an optional input to suspend the block on the fly.
+- **Vacation mode:** an optional entity that, when active, forces the thermostat to Off and switches it back to Auto as soon as it turns off.
 - **Windows:** if a window stays open longer than the delay, the zone is suspended.
 - **Antifreeze:** below the set temperature the zone always heats, even when off.
-- **Cards included:** thermostat, selector and peg-style schedule.
+- **Cards included:** a single thermostat + schedule card (with an optional padlock to lock the controls), an optional standalone schedule card, and the selector card.
 
 ## Installation
 
@@ -60,6 +63,9 @@ Add the integration once **for each zone**. The form asks for:
 | Comfort / reduced temperature | Used in Auto, when heating, inside and outside the slots (default 20 / 17 °C) |
 | Summer comfort / reduced temperature | Used in Auto with Air conditioner summer (default 26 / 28 °C) |
 | Blocking calendars and mode | What to do when a calendar is active |
+| Input that suspends the calendar block | Optional: a button/input that, outside the slots with a blocking calendar active, suspends the block on the first tap and restores it on the second (see [below](#blocking-calendars-and-bypass)) |
+| Relay to activate while the block is suspended | Optional: turned on while the block is suspended by the input above |
+| Vacation entity | Optional: a calendar, switch, `input_boolean` or `binary_sensor`. While it is on the thermostat stays Off; as soon as it turns off, it switches back to Auto |
 | Window sensor / Delay | Opening sensors and minutes before suspending |
 | Antifreeze temperature | Below this temperature the zone always heats. 0 = disabled |
 | Enable cooling mode | Shows the Cool mode and the Air conditioner summer source (needs the air conditioner) |
@@ -127,6 +133,19 @@ The boiler and the pump turn on when at least one zone calls for heat with the h
 ### Priority
 Antifreeze comes first, then open window and blocking calendar, then the normal rules.
 
+### Blocking calendars and bypass
+
+With an **input that suspends the block** configured (typically a physical button or an `input_button`), the behaviour is:
+
+- **Inside a slot, or with vacation mode active** (and the bypass isn't already active): the button does nothing.
+- **Outside the slots, with a blocking calendar active:** the first tap suspends the block (the thermostat switches from Auto to Heat and, if configured, turns on the bypass relay); the second tap restores the block (back to Auto, relay off).
+- **Bypass already active:** the button always deactivates it, even if vacation mode turns on in the meantime — it switches the thermostat back to Auto and turns off the relay.
+- While vacation mode is active, the bypass relay stays off regardless, even if the bypass is "logically" active.
+
+### Vacation mode
+
+With a **vacation entity** configured, turning it on immediately switches the thermostat to Off (antifreeze excluded); turning it off switches it back to Auto. Handy for longer absences, without having to touch the blocking calendars or the schedule.
+
 ## Dashboard cards
 
 The cards are loaded automatically with the integration: no resources to add.
@@ -135,22 +154,30 @@ The cards are loaded automatically with the integration: no resources to add.
 
 > If you previously copied `climate-manager-card.js` into `/config/www`, remove the `/local/climate-manager-card.js` resource from the dashboard and delete the file.
 
-### Thermostat
-Dial with a draggable setpoint, mode buttons, source, presets and a status row.
+### Thermostat + Schedule (recommended card)
+
+A single card with two tabs at the top, **Thermostat** and **Schedule**: the dial with a draggable setpoint, mode buttons, source, presets and a status row on one side, the schedule on the other — no need for two separate cards. The selected tab is remembered for that card.
+
+An optional **padlock** at the top locks the dial, buttons and settings: one tap to lock, a long press (about half a second) on the padlock to unlock, to avoid accidental locks or unlocks.
 
 ```yaml
-type: custom:climate-manager-card
+type: custom:climate-manager-full-card
 entity: climate.salone
-name: Living room              # optional
-show_modes: true               # optional
-show_presets: true             # optional
-selects:                       # optional: buttons for one or more selects
+name: Living room               # optional
+show_modes: true                # optional
+show_presets: true               # optional
+lock_enabled: true               # optional: shows the padlock
+show_schedule_tab: true          # optional: set to false if you use a separate Schedule card
+show_week: true                  # optional: week overview in the Schedule tab
+selects:                         # optional: buttons for one or more selects
   - select.salone_sorgente_caldo_freddo
-entities:                      # optional: status row
+entities:                        # optional: status row
   - entity: switch.caldaia
     name: Boiler
   - binary_sensor.finestra_salone
 ```
+
+If you'd rather keep the schedule on its own card (for example to see it without switching tabs), set `show_schedule_tab: false` and add the Schedule card below.
 
 ### Selector
 Buttons for any `select` or `input_select`, in the same style.
@@ -162,14 +189,14 @@ entity: select.salone_sorgente_caldo_freddo
 
 The Source options have fixed icons: Heating `mdi:water-boiler`, Air conditioner winter `mdi:sun-snowflake-variant`, Air conditioner summer `mdi:snowflake`, Mixed `mdi:fire-circle`. Use `icons:` to pick different ones.
 
-### Peg-style schedule
-Each peg is a time interval: **up = comfort / in slot**, **down = reduced / outside slot**. Tap or drag to change them, copy a day to other days and press **Save**. A label shows AC winter or AC summer when the source is the air conditioner.
+### Schedule (optional, as a separate card)
+
+A list of editable time slots for each day (start and end time), with a week overview. It's the same schedule already included in the **Schedule** tab of the unified card: use this separate card only if you'd rather see it without switching tabs, and in that case turn off `show_schedule_tab` on the unified card to avoid showing it twice.
 
 ```yaml
 type: custom:climate-manager-schedule-card
 entity: climate.salone
-step: 30          # 15, 30 or 60 minutes (optional)
-show_week: true   # week overview (optional)
+show_week: true     # week overview (optional)
 title: Living room  # optional
 ```
 
@@ -210,6 +237,8 @@ Italian and English, following the Home Assistant language.
 **In Auto the physical thermostat does not turn anything on.** Inside a slot the zone only works if the contact calls as well.
 
 **I don't see the Cool mode.** An air conditioner must be configured and *Enable cooling mode* must be on.
+
+**I can't find the old thermostat card or the peg-style one in "Add card" anymore.** They've been retired: there is now a single **Thermostat + Schedule** card (`custom:climate-manager-full-card`) that replaces both, plus the Schedule card if you'd rather keep the schedule separate. Existing YAML dashboards using `type: custom:climate-manager-card` or `custom:climate-manager-schedule-card` keep working — only the old peg-style card is no longer available.
 
 **The card does not update after an update.** Reload the browser; on the tablet clear the Fully Kiosk cache.
 
